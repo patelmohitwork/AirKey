@@ -1,0 +1,35 @@
+# Python
+server/.venv/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.log
+
+# Generated pairing QR artifacts (contain ephemeral session keys and local IP/MAC)
+server/pairing_qr.html
+server/pairing_qr.png
+pairing_qr.html
+pairing_qr.png
+
+# Build outputs
+dist/
+build/
+web/dist/
+
+# Node / Web
+web/node_modules/
+node_modules/
+
+# Android local & signing files
+web/android/local.properties
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

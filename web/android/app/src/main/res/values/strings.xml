@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Air Key</string>
+    <string name="title_activity_main">Air Key</string>
+    <string name="package_name">work.mohitpatel.airkey</string>
+    <string name="custom_url_scheme">work.mohitpatel.airkey</string>
+</resources>

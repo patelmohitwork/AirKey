@@ -1,0 +1,63 @@
+import { Capacitor, registerPlugin } from '@capacitor/core';
+
+interface BluetoothRfcommNativePlugin {
+  ensureCameraPermission(): Promise<{ granted: boolean }>;
+  scanQr(): Promise<{ value?: string; cancelled?: boolean }>;
+  connect(opts: { addr: string; channel: number; uuid: string }): Promise<void>;
+  send(opts: { packet: string }): Promise<void>;
+  disconnect(): Promise<void>;
+  addListener(
+    eventName: 'btMessage',
+    listenerFunc: (event: { data: string }) => void
+  ): Promise<{ remove: () => void }>;
+  addListener(
+    eventName: 'btDisconnected',
+    listenerFunc: () => void
+  ): Promise<{ remove: () => void }>;
+}
+
+const BluetoothRfcomm = registerPlugin<BluetoothRfcommNativePlugin>('BluetoothRfcomm');
+
+export function isNativeCapacitor(): boolean {
+  return Capacitor.isNativePlatform();
+}
+
+export function initCapacitorBridge(): void {
+  if (!Capacitor.isNativePlatform()) return;
+
+  let msgCb: ((raw: string) => void) | null = null;
+  let disconnectCb: (() => void) | null = null;
+  BluetoothRfcomm.addListener('btMessage', (evt) => {
+    if (evt?.data && msgCb) msgCb(evt.data);
+  }).catch(() => {});
+  BluetoothRfcomm.addListener('btDisconnected', () => {
+    if (disconnectCb) disconnectCb();
+  }).catch(() => {});
+
+  window.AirKeyCapacitorBt = {
+    connect: (addr: string, channel: number, uuid: string) =>
+      BluetoothRfcomm.connect({ addr, channel, uuid }),
+    send: (packet: string) => BluetoothRfcomm.send({ packet }),
+    disconnect: () => BluetoothRfcomm.disconnect(),
+    onMessage: (cb: (raw: string) => void) => {
+      msgCb = cb;
+    },
+    onDisconnect: (cb: () => void) => {
+      disconnectCb = cb;
+    },
+  };
+}
+
+export async function ensureNativeCameraPermission(): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) return true;
+  try {
+    const res = await BluetoothRfcomm.ensureCameraPermission();
+    return Boolean(res?.granted);
+  } catch {
+    return false;
+  }
+}
+
+export async function scanNativeQr(): Promise<{ value?: string; cancelled?: boolean }> {
+  return BluetoothRfcomm.scanQr();
+}

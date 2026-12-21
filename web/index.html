@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Air Key — Encrypted Keyboard &amp; Mouse</title>
+  <link rel="icon" type="image/png" href="/logo.png" />
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">
+    globalThis.tailwind = globalThis.tailwind || {};
+    globalThis.tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            'ground': '#141414',
+            'on-ground': '#F3F0EF',
+            'surface': '#1C1B1B',
+            'on-surface': '#F3F0EF',
+            'surface-raised': '#262525',
+            'on-surface-raised': '#F3F0EF',
+            'surface-muted': '#313030',
+            'on-surface-muted': '#ADABAA',
+            'outline': '#3A3939',
+            'outline-strong': '#5F5E5E',
+            'primary': '#CEEB62',
+            'on-primary': '#06131A',
+            'primary-tint': '#2A3400',
+            'on-primary-tint': '#E0FE72',
+            'success': '#34D399',
+            'on-success': '#052E16',
+            'success-surface': '#0F291E',
+            'on-success-surface': '#6EE7B7',
+            'warning': '#FBBF24',
+            'on-warning': '#291A00',
+            'error': '#FF5449',
+            'on-error': '#2A0001',
+            'error-surface': '#2E1312',
+            'on-error-surface': '#FFB4AB',
+          },
+          borderRadius: {
+            'none': '0px',
+            'xs': '2px',
+            'sm': '4px',
+            'DEFAULT': '6px',
+            'md': '8px',
+            'lg': '12px',
+            'full': '9999px',
+          },
+          spacing: {
+            'gutter-xs': '4px',
+            'gutter-sm': '8px',
+            'gutter-md': '12px',
+            'gutter-lg': '16px',
+            'gutter-xl': '24px',
+            'section': '20px',
+            'page-margin': '16px',
+          },
+          fontFamily: {
+            'display': ['"Barlow Condensed"', 'sans-serif'],
+            'headline': ['"Barlow Condensed"', 'sans-serif'],
+            'title': ['"Instrument Sans"', 'sans-serif'],
+            'body': ['"Instrument Sans"', 'sans-serif'],
+            'label': ['"Instrument Sans"', 'sans-serif'],
+            'mono': ['"IBM Plex Mono"', 'monospace'],
+          },
+          fontSize: {
+            'display-lg': ['36px', { lineHeight: '40px', letterSpacing: '0.4px', fontWeight: '700' }],
+            'display-lg-mobile': ['28px', { lineHeight: '32px', letterSpacing: '0.4px', fontWeight: '700' }],
+            'headline-md': ['24px', { lineHeight: '28px', letterSpacing: '0.5px', fontWeight: '700' }],
+            'title-sm': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+            'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+            'label-lg': ['14px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '600' }],
+            'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '500' }],
+            'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0.2px', fontWeight: '500' }],
+            'mono-sm': ['12px', { lineHeight: '14px', letterSpacing: '0.8px', fontWeight: '500' }],
+          },
+          transitionDuration: {
+            'key-press': '80ms',
+            'state-change': '120ms',
+            'drawer-toggle': '180ms',
+          },
+          transitionTimingFunction: {
+            'key-press': 'ease-out',
+            'state-change': 'ease-out',
+            'drawer-toggle': 'cubic-bezier(0.2, 0, 0, 1)',
+          },
+        },
+      },
+    };
+  </script>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet" />
+  <style>
+    .material-symbols-outlined {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+    html, body { overscroll-behavior: none; touch-action: manipulation; }
+  </style>
+</head>
+<body class="bg-ground text-on-ground font-body antialiased selection:bg-primary selection:text-on-primary">
+  <div id="app"></div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
