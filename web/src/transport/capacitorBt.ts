@@ -6,6 +6,7 @@ interface BluetoothRfcommNativePlugin {
   connect(opts: { addr: string; channel: number; uuid: string }): Promise<void>;
   send(opts: { packet: string }): Promise<void>;
   disconnect(): Promise<void>;
+  vibrate(opts: { durationMs?: number }): Promise<void>;
   addListener(
     eventName: 'btMessage',
     listenerFunc: (event: { data: string }) => void
@@ -60,4 +61,18 @@ export async function ensureNativeCameraPermission(): Promise<boolean> {
 
 export async function scanNativeQr(): Promise<{ value?: string; cancelled?: boolean }> {
   return BluetoothRfcomm.scanQr();
+}
+
+export function triggerHaptic(durationMs = 18): void {
+  if (Capacitor.isNativePlatform()) {
+    BluetoothRfcomm.vibrate({ durationMs }).catch(() => {
+      try {
+        navigator.vibrate?.(durationMs);
+      } catch {}
+    });
+    return;
+  }
+  try {
+    navigator.vibrate?.(durationMs);
+  } catch {}
 }

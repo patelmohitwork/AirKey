@@ -10,7 +10,12 @@ import android.bluetooth.BluetoothSocket;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
 import android.util.Log;
+import android.view.HapticFeedbackConstants;
+import android.view.View;
 
 import androidx.activity.result.ActivityResult;
 
@@ -258,6 +263,45 @@ public class BluetoothRfcommPlugin extends Plugin {
     @PluginMethod
     public void disconnect(PluginCall call) {
         closeInternal();
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void vibrate(PluginCall call) {
+        int durationMs = call.getInt("durationMs", 18);
+        durationMs = Math.max(5, Math.min(durationMs, 80));
+        try {
+            Vibrator vibrator = null;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                VibratorManager vm = (VibratorManager) getContext().getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                if (vm != null) {
+                    vibrator = vm.getDefaultVibrator();
+                }
+            } else {
+                vibrator = (Vibrator) getContext().getSystemService(Context.VIBRATOR_SERVICE);
+            }
+
+            if (vibrator != null && vibrator.hasVibrator()) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vibrator.vibrate(
+                        VibrationEffect.createOneShot(durationMs, VibrationEffect.DEFAULT_AMPLITUDE)
+                    );
+                } else {
+                    vibrator.vibrate(durationMs);
+                }
+            } else {
+                View webView = getBridge() != null ? getBridge().getWebView() : null;
+                if (webView != null) {
+                    final View target = webView;
+                    target.post(() -> target.performHapticFeedback(
+                        HapticFeedbackConstants.KEYBOARD_TAP,
+                        HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING
+                    ));
+                }
+            }
+        } catch (Exception e) {
+            Log.d(TAG, "Haptic feedback unavailable", e);
+        }
         call.resolve();
     }
 

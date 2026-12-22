@@ -107,6 +107,21 @@
     }
     [hidden] { display: none !important; }
     html, body { overscroll-behavior: none; touch-action: manipulation; }
+    .keycap {
+      transition: background-color 60ms ease-out, color 60ms ease-out, border-color 60ms ease-out, transform 60ms ease-out;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .keycap:active,
+    .keycap.key-pressed {
+      background-color: #FFFFFF !important;
+      color: #141414 !important;
+      border-color: #FFFFFF !important;
+      transform: scale(0.95);
+    }
+    .keycap:active .material-symbols-outlined,
+    .keycap.key-pressed .material-symbols-outlined {
+      color: #141414 !important;
+    }
   </style>
 </head>
 <body class="bg-ground text-on-ground font-body antialiased selection:bg-primary selection:text-on-primary">

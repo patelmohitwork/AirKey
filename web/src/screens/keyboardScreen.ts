@@ -477,6 +477,37 @@ export function mountKeyboardScreen(
   };
 
   root.querySelectorAll<HTMLButtonElement>('.keycap').forEach((btn) => {
+    let releaseTimer: number | null = null;
+    let downAt = 0;
+
+    const showPressed = () => {
+      if (releaseTimer !== null) {
+        window.clearTimeout(releaseTimer);
+        releaseTimer = null;
+      }
+      downAt = Date.now();
+      btn.classList.add('key-pressed');
+    };
+
+    const clearPressed = () => {
+      const elapsed = Date.now() - downAt;
+      const wait = Math.max(0, 95 - elapsed);
+      if (wait === 0) {
+        btn.classList.remove('key-pressed');
+      } else {
+        if (releaseTimer !== null) window.clearTimeout(releaseTimer);
+        releaseTimer = window.setTimeout(() => {
+          btn.classList.remove('key-pressed');
+          releaseTimer = null;
+        }, wait);
+      }
+    };
+
+    btn.addEventListener('pointerdown', showPressed);
+    btn.addEventListener('pointerup', clearPressed);
+    btn.addEventListener('pointercancel', clearPressed);
+    btn.addEventListener('pointerleave', clearPressed);
+
     btn.addEventListener('click', () => {
       const rawKey = btn.dataset.key;
       if (!rawKey) return;

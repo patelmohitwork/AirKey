@@ -1,4 +1,4 @@
-import { initCapacitorBridge } from './transport/capacitorBt';
+import { initCapacitorBridge, triggerHaptic } from './transport/capacitorBt';
 import { mountConnectScreen } from './screens/connectScreen';
 import { mountKeyboardScreen } from './screens/keyboardScreen';
 import { mountMouseScreen } from './screens/mouseScreen';
@@ -6,6 +6,18 @@ import { mountPasteTypeScreen } from './screens/pasteTypeScreen';
 import { ScreenRoute } from './types/protocol';
 
 initCapacitorBridge();
+
+// Global tactile vibration on every button/tab press
+document.addEventListener(
+  'pointerdown',
+  (e) => {
+    const target = e.target as HTMLElement | null;
+    const btn = target?.closest<HTMLButtonElement>('button, [role="tab"]');
+    if (!btn || btn.disabled) return;
+    triggerHaptic(btn.classList.contains('keycap') ? 16 : 22);
+  },
+  { capture: true, passive: true }
+);
 
 const appRoot = document.getElementById('app')!;
 let currentRoute: ScreenRoute = 'connect';
