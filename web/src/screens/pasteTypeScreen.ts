@@ -92,6 +92,11 @@ export function mountPasteTypeScreen(
               <span class="material-symbols-outlined text-title-sm" aria-hidden="true">content_paste_go</span>
               <span>Paste Clipboard &amp; Send</span>
             </button>
+
+            <div class="flex items-center justify-center gap-gutter-xs pt-gutter-xs border-t border-outline">
+              <span class="inline-block w-1.5 h-1.5 rounded-full bg-success shrink-0"></span>
+              <span id="clip-status" class="font-mono text-mono-sm text-on-surface-muted uppercase">Auto Clipboard Sync Active</span>
+            </div>
           </div>
         </section>
 
@@ -118,6 +123,12 @@ export function mountPasteTypeScreen(
   const input = root.querySelector<HTMLTextAreaElement>('#paste-buffer-input')!;
   const charCount = root.querySelector<HTMLSpanElement>('#char-count')!;
   const appendEnter = root.querySelector<HTMLInputElement>('#append-enter')!;
+  const clipStatus = root.querySelector<HTMLParagraphElement>('#clip-status')!;
+
+  const showClipStatus = (msg: string, isError = false) => {
+    clipStatus.textContent = msg;
+    clipStatus.className = `font-mono text-mono-sm uppercase ${isError ? 'text-error' : 'text-success'}`;
+  };
 
   const updateCount = () => {
     charCount.textContent = `${input.value.length} CHARS`;
@@ -159,6 +170,19 @@ export function mountPasteTypeScreen(
     }
   });
 
+  const unsubMsgs = connectionManager.subscribeMessages((data) => {
+    if (data.type === 'clipboard_data') {
+      const text = typeof data.text === 'string' ? data.text : '';
+      if (text) {
+        showClipStatus(`Synced ${text.length} chars from laptop`);
+      }
+    } else if (data.type === 'clipboard_ack') {
+      if (data.ok) {
+        showClipStatus('Synced phone clipboard to laptop');
+      }
+    }
+  });
+
   root.querySelectorAll<HTMLButtonElement>('.snippet-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const snippet = btn.dataset.snippet ?? '';
@@ -168,5 +192,7 @@ export function mountPasteTypeScreen(
     });
   });
 
-  return () => {};
+  return () => {
+    unsubMsgs();
+  };
 }

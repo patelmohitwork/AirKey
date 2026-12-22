@@ -9,6 +9,7 @@ import {
 } from '../types/protocol';
 
 type StatusListener = (status: ConnectionStatus) => void;
+type MessageListener = (data: Record<string, unknown>) => void;
 
 export function parsePairingPayload(raw: string): PairingPayload {
   const parsed = JSON.parse(raw) as Partial<PairingPayload>;
@@ -48,6 +49,9 @@ interface CapacitorBtBridge {
   disconnect(): Promise<void>;
   onMessage(cb: (raw: string) => void): void;
   onDisconnect?(cb: () => void): void;
+  setClipboard?(text: string): Promise<void>;
+  checkClipboard?(): Promise<void>;
+  onClipboardChanged?(cb: (text: string) => void): void;
 }
 
 declare global {
@@ -66,7 +70,10 @@ export class ConnectionManager {
   private manualDisconnect = false;
   private attemptingConnect = false;
   private reconnectAttempt = 0;
+  private lastSyncedClipboard = '';
+  private clipBridgeBound = false;
   private listeners = new Set<StatusListener>();
+  private messageListeners = new Set<MessageListener>();
 
   private status: ConnectionStatus = {
     connected: false,
@@ -88,18 +95,63 @@ export class ConnectionManager {
   constructor() {
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
-        if (
-          document.visibilityState === 'visible' &&
-          this.pairing &&
-          !this.manualDisconnect &&
-          !this.status.connected &&
-          !this.attemptingConnect
-        ) {
-          this.clearReconnectTimer();
-          this.reconnectAttempt = 0;
-          void this.performConnect(this.pairing, this.status.mode, true);
+        if (document.visibilityState === 'visible') {
+          this.bindNativeClipboard();
+          if (this.pairing && !this.manualDisconnect && !this.status.connected && !this.attemptingConnect) {
+            this.clearReconnectTimer();
+            this.reconnectAttempt = 0;
+            void this.performConnect(this.pairing, this.status.mode, true);
+          } else if (this.status.connected) {
+            this.checkWebClipboard();
+          }
         }
       });
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', () => {
+        if (this.status.connected) this.checkWebClipboard();
+      });
+      // Allow Capacitor bridge initialization right after module load
+      window.setTimeout(() => this.bindNativeClipboard(), 0);
+    }
+  }
+
+  private bindNativeClipboard(): void {
+    const bridge = window.AirKeyCapacitorBt;
+    if (!bridge || this.clipBridgeBound || !bridge.onClipboardChanged) return;
+    this.clipBridgeBound = true;
+    bridge.onClipboardChanged((text) => {
+      if (!this.status.connected || !text || text.length > 100_000) return;
+      if (text === this.lastSyncedClipboard) return;
+      this.lastSyncedClipboard = text;
+      this.sendEvent({ type: 'clipboard_set', text });
+    });
+  }
+
+  private checkWebClipboard(): void {
+    const bridge = window.AirKeyCapacitorBt;
+    if (bridge?.checkClipboard) {
+      bridge.checkClipboard().catch(() => {});
+      return;
+    }
+    navigator.clipboard
+      ?.readText()
+      .then((text) => {
+        if (!this.status.connected || !text || text.length > 100_000) return;
+        if (text === this.lastSyncedClipboard) return;
+        this.lastSyncedClipboard = text;
+        this.sendEvent({ type: 'clipboard_set', text });
+      })
+      .catch(() => {});
+  }
+
+  private applyIncomingClipboard(text: string): void {
+    if (!text || text === this.lastSyncedClipboard) return;
+    this.lastSyncedClipboard = text;
+    if (window.AirKeyCapacitorBt?.setClipboard) {
+      window.AirKeyCapacitorBt.setClipboard(text).catch(() => {});
+    } else {
+      navigator.clipboard?.writeText(text).catch(() => {});
     }
   }
 
@@ -115,6 +167,11 @@ export class ConnectionManager {
     this.listeners.add(listener);
     listener(this.getStatus());
     return () => this.listeners.delete(listener);
+  }
+
+  subscribeMessages(listener: MessageListener): () => void {
+    this.messageListeners.add(listener);
+    return () => this.messageListeners.delete(listener);
   }
 
   private updateStatus(patch: Partial<ConnectionStatus>): void {
@@ -359,12 +416,19 @@ export class ConnectionManager {
           heartbeatOk: true,
           lastHeartbeatAt: now,
         });
+      } else if (data.type === 'clipboard_data' && typeof data.text === 'string') {
+        this.applyIncomingClipboard(data.text);
+        this.updateStatus({
+          heartbeatOk: true,
+          lastHeartbeatAt: now,
+        });
       } else {
         this.updateStatus({
           heartbeatOk: true,
           lastHeartbeatAt: now,
         });
       }
+      this.messageListeners.forEach((fn) => fn(data));
     } catch {
       // Ignore stale/malformed packets
     }

@@ -66,9 +66,25 @@ class BluetoothInputServer:
         self._accept_thread: threading.Thread | None = None
         self._token_lock = threading.Lock()
         self._active_tokens: dict[str, int] = {}
+        self._client_socks: dict[str, tuple[int, socket.socket]] = {}
         self._next_token = 0
         self.available = False
         self.bound_channel: int | None = None
+
+    def has_clients(self) -> bool:
+        with self._token_lock:
+            return bool(self._client_socks)
+
+    def broadcast_event(self, payload: dict) -> None:
+        """Encrypt and send a server-initiated event to all connected Bluetooth clients."""
+        with self._token_lock:
+            socks = [sock for _, sock in self._client_socks.values()]
+        for sock in socks:
+            try:
+                line = self.channel.encrypt_event(payload) + "\n"
+                sock.sendall(line.encode("utf-8"))
+            except OSError:
+                pass
 
     def start(self) -> bool:
         """Bind and start the RFCOMM server. Returns False if Bluetooth is unavailable."""
@@ -129,6 +145,7 @@ class BluetoothInputServer:
             self._next_token += 1
             token = self._next_token
             self._active_tokens[peer_id] = token
+            self._client_socks[peer_id] = (token, client_sock)
         self.channel.reset_peer(peer_id)
         logger.info("Bluetooth client connected: %s", peer_id)
         if self.on_status:
@@ -181,6 +198,7 @@ class BluetoothInputServer:
                 is_current = self._active_tokens.get(peer_id) == token
                 if is_current:
                     self._active_tokens.pop(peer_id, None)
+                    self._client_socks.pop(peer_id, None)
             if is_current:
                 self.channel.reset_peer(peer_id)
                 self.dispatcher.release_all()

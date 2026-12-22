@@ -7,6 +7,8 @@ interface BluetoothRfcommNativePlugin {
   send(opts: { packet: string }): Promise<void>;
   disconnect(): Promise<void>;
   vibrate(opts: { durationMs?: number }): Promise<void>;
+  setClipboard(opts: { text: string }): Promise<void>;
+  checkClipboard(): Promise<void>;
   addListener(
     eventName: 'btMessage',
     listenerFunc: (event: { data: string }) => void
@@ -14,6 +16,10 @@ interface BluetoothRfcommNativePlugin {
   addListener(
     eventName: 'btDisconnected',
     listenerFunc: () => void
+  ): Promise<{ remove: () => void }>;
+  addListener(
+    eventName: 'clipboardChanged',
+    listenerFunc: (event: { text: string }) => void
   ): Promise<{ remove: () => void }>;
 }
 
@@ -28,11 +34,15 @@ export function initCapacitorBridge(): void {
 
   let msgCb: ((raw: string) => void) | null = null;
   let disconnectCb: (() => void) | null = null;
+  let clipCb: ((text: string) => void) | null = null;
   BluetoothRfcomm.addListener('btMessage', (evt) => {
     if (evt?.data && msgCb) msgCb(evt.data);
   }).catch(() => {});
   BluetoothRfcomm.addListener('btDisconnected', () => {
     if (disconnectCb) disconnectCb();
+  }).catch(() => {});
+  BluetoothRfcomm.addListener('clipboardChanged', (evt) => {
+    if (evt?.text && clipCb) clipCb(evt.text);
   }).catch(() => {});
 
   window.AirKeyCapacitorBt = {
@@ -45,6 +55,11 @@ export function initCapacitorBridge(): void {
     },
     onDisconnect: (cb: () => void) => {
       disconnectCb = cb;
+    },
+    setClipboard: (text: string) => BluetoothRfcomm.setClipboard({ text }),
+    checkClipboard: () => BluetoothRfcomm.checkClipboard(),
+    onClipboardChanged: (cb: (text: string) => void) => {
+      clipCb = cb;
     },
   };
 }

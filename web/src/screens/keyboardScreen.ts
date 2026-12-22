@@ -1,9 +1,52 @@
 import { renderLogoMark } from '../components/logo';
+import { triggerHaptic } from '../transport/capacitorBt';
 import { connectionManager } from '../transport/connectionManager';
 import { ScreenRoute } from '../types/protocol';
+import { getAppSettings } from '../utils/settings';
 import { bindBottomNav, renderBottomNav } from './nav';
 
-const MODIFIER_KEYS = new Set(['CTRL', 'SHIFT', 'ALT', 'WIN']);
+const MODIFIER_KEYS = new Set(['CTRL', 'SHIFT', 'ALT']);
+const MACROS_STORAGE_KEY = 'airkey_custom_macros';
+
+interface CustomMacro {
+  id: string;
+  label: string;
+  kind: 'combo' | 'text';
+  value: string;
+  appendEnter?: boolean;
+}
+
+const DEFAULT_MACROS: CustomMacro[] = [
+  { id: 'def-copy', label: 'Ctrl + C', kind: 'combo', value: 'CTRL+C' },
+  { id: 'def-paste', label: 'Ctrl + V', kind: 'combo', value: 'CTRL+V' },
+  { id: 'def-undo', label: 'Ctrl + Z', kind: 'combo', value: 'CTRL+Z' },
+  { id: 'def-alttab', label: 'Alt + Tab', kind: 'combo', value: 'ALT+TAB' },
+  { id: 'def-wind', label: 'Win + D', kind: 'combo', value: 'WIN+D' },
+  { id: 'def-prtsc', label: 'PrtSc', kind: 'combo', value: 'PRTSC' },
+  { id: 'def-select', label: 'Ctrl + A', kind: 'combo', value: 'CTRL+A' },
+  { id: 'def-cut', label: 'Ctrl + X', kind: 'combo', value: 'CTRL+X' },
+];
+
+function loadCustomMacros(): CustomMacro[] {
+  try {
+    const raw = localStorage.getItem(MACROS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveCustomMacros(macros: CustomMacro[]): void {
+  try {
+    localStorage.setItem(MACROS_STORAGE_KEY, JSON.stringify(macros));
+  } catch {}
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
 
 function mapDataKeyToProtocol(raw: string): string {
   const upper = raw.toUpperCase();
@@ -409,16 +452,38 @@ export function mountKeyboardScreen(
             </div>
           </section>
 
-          <!-- Layer 3: Shortcuts (no audio buttons) -->
-          <section role="tabpanel" id="panel-macros" hidden class="bg-surface border border-outline rounded-sm p-gutter-sm grid grid-cols-2 gap-gutter-sm select-none">
-            <button type="button" data-key="CTRL+C" class="keycap h-12 bg-surface-raised text-on-surface-raised border border-outline-strong rounded-sm font-mono text-mono-sm">Ctrl + C</button>
-            <button type="button" data-key="CTRL+V" class="keycap h-12 bg-surface-raised text-on-surface-raised border border-outline-strong rounded-sm font-mono text-mono-sm">Ctrl + V</button>
-            <button type="button" data-key="CTRL+Z" class="keycap h-12 bg-surface-raised text-on-surface-raised border border-outline-strong rounded-sm font-mono text-mono-sm">Ctrl + Z</button>
-            <button type="button" data-key="ALT+TAB" class="keycap h-12 bg-surface-raised text-on-surface-raised border border-outline-strong rounded-sm font-mono text-mono-sm">Alt + Tab</button>
-            <button type="button" data-key="WIN+D" class="keycap h-12 bg-surface-raised text-on-surface-raised border border-outline-strong rounded-sm font-mono text-mono-sm">Win + D</button>
-            <button type="button" data-key="PRTSC" class="keycap h-12 bg-surface-raised text-on-surface-raised border border-outline-strong rounded-sm font-mono text-mono-sm">PrtSc</button>
-            <button type="button" data-key="CTRL+A" class="keycap h-12 bg-surface-muted text-on-surface border border-outline-strong rounded-sm font-mono text-mono-sm">Ctrl + A</button>
-            <button type="button" data-key="CTRL+X" class="keycap h-12 bg-surface-muted text-on-surface border border-outline-strong rounded-sm font-mono text-mono-sm">Ctrl + X</button>
+          <!-- Layer 3: Shortcuts & Custom Macro Deck (no audio buttons) -->
+          <section role="tabpanel" id="panel-macros" hidden class="bg-surface border border-outline rounded-sm p-gutter-sm flex flex-col gap-gutter-sm select-none">
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <span class="font-mono text-mono-sm text-on-surface-muted uppercase">Shortcuts &amp; Custom Macros</span>
+              <button type="button" id="toggle-add-macro-btn" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs bg-primary text-on-primary rounded-xs font-label text-label-sm font-semibold">
+                <span class="material-symbols-outlined text-label-sm" aria-hidden="true">add</span>
+                <span>Add</span>
+              </button>
+            </div>
+
+            <form id="add-macro-form" hidden class="bg-ground border border-outline-strong rounded-sm p-gutter-sm flex flex-col gap-gutter-xs">
+              <div class="grid grid-cols-[1fr_104px] gap-gutter-xs">
+                <input id="macro-label-input" type="text" placeholder="Label (e.g. Task Mgr)" class="bg-surface text-on-ground border border-outline rounded-xs px-gutter-sm py-gutter-xs font-body text-label-sm placeholder:text-on-surface-muted focus:border-primary focus:ring-0" />
+                <select id="macro-kind-select" class="bg-surface text-on-ground border border-outline rounded-xs px-gutter-xs py-gutter-xs font-mono text-mono-sm focus:border-primary focus:ring-0">
+                  <option value="combo">Combo</option>
+                  <option value="text">Command</option>
+                </select>
+              </div>
+              <input id="macro-value-input" type="text" placeholder="e.g. ctrl+shift+esc or git pull" class="bg-surface text-on-ground border border-outline rounded-xs px-gutter-sm py-gutter-xs font-mono text-mono-sm placeholder:text-on-surface-muted focus:border-primary focus:ring-0" />
+              <div class="flex items-center justify-between gap-gutter-sm pt-0.5">
+                <label id="macro-enter-wrap" hidden class="inline-flex items-center gap-gutter-xs cursor-pointer">
+                  <input id="macro-enter-chk" type="checkbox" checked class="rounded-xs bg-surface border-outline-strong text-primary focus:ring-0" />
+                  <span class="font-mono text-mono-sm text-on-surface-muted">Press Enter</span>
+                </label>
+                <div class="flex items-center gap-gutter-xs ml-auto">
+                  <button type="button" id="cancel-macro-btn" class="px-gutter-sm py-gutter-xs bg-surface-raised text-on-surface-muted border border-outline rounded-xs font-label text-label-sm">Cancel</button>
+                  <button type="submit" class="px-gutter-md py-gutter-xs bg-primary text-on-primary rounded-xs font-label text-label-sm font-semibold">Save</button>
+                </div>
+              </div>
+            </form>
+
+            <div id="macros-grid" class="grid grid-cols-2 gap-gutter-sm"></div>
           </section>
         </main>
 
@@ -458,6 +523,110 @@ export function mountKeyboardScreen(
         if (p) p.hidden = false;
       });
     });
+
+    // Custom Macro / Command Deck wiring
+    const macrosGrid = root.querySelector<HTMLDivElement>('#macros-grid')!;
+    const addMacroForm = root.querySelector<HTMLFormElement>('#add-macro-form')!;
+    const macroLabelInput = root.querySelector<HTMLInputElement>('#macro-label-input')!;
+    const macroKindSelect = root.querySelector<HTMLSelectElement>('#macro-kind-select')!;
+    const macroValueInput = root.querySelector<HTMLInputElement>('#macro-value-input')!;
+    const macroEnterWrap = root.querySelector<HTMLLabelElement>('#macro-enter-wrap')!;
+    const macroEnterChk = root.querySelector<HTMLInputElement>('#macro-enter-chk')!;
+
+    let customMacros = loadCustomMacros();
+
+    const runMacro = (macro: CustomMacro) => {
+      if (macro.kind === 'text') {
+        connectionManager.sendEvent({ type: 'text', text: macro.value });
+        if (macro.appendEnter) {
+          connectionManager.sendEvent({ type: 'key_press', key: 'enter' });
+        }
+        return;
+      }
+      const keys = macro.value
+        .split('+')
+        .map((k) => k.trim())
+        .filter(Boolean)
+        .map(mapDataKeyToProtocol);
+      if (keys.length === 1) {
+        connectionManager.sendEvent({ type: 'key_press', key: keys[0] });
+      } else if (keys.length > 1) {
+        connectionManager.sendEvent({ type: 'key_combo', keys });
+      }
+    };
+
+    const renderMacros = () => {
+      const all = [
+        ...DEFAULT_MACROS.map((m) => ({ macro: m, custom: false })),
+        ...customMacros.map((m) => ({ macro: m, custom: true })),
+      ];
+      macrosGrid.innerHTML = all
+        .map(({ macro, custom }) =>
+          custom
+            ? `<div class="relative flex">
+                <button type="button" data-macro-id="${escapeHtml(macro.id)}" class="macro-btn keycap flex-1 h-12 px-2 bg-ground text-on-surface border border-primary/50 rounded-sm font-mono text-mono-sm truncate pr-8">${escapeHtml(macro.label)}</button>
+                <button type="button" data-del-macro-id="${escapeHtml(macro.id)}" aria-label="Delete macro ${escapeHtml(macro.label)}" class="del-macro-btn absolute right-1 top-1/2 -translate-y-1/2 w-6 h-6 rounded-xs text-on-surface-muted hover:text-error flex items-center justify-center">
+                  <span class="material-symbols-outlined text-label-sm" aria-hidden="true">close</span>
+                </button>
+              </div>`
+            : `<button type="button" data-macro-id="${escapeHtml(macro.id)}" class="macro-btn keycap h-12 bg-surface-raised text-on-surface-raised border border-outline-strong rounded-sm font-mono text-mono-sm truncate px-2">${escapeHtml(macro.label)}</button>`
+        )
+        .join('');
+
+      macrosGrid.querySelectorAll<HTMLButtonElement>('.macro-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const id = btn.dataset.macroId;
+          const found = [...DEFAULT_MACROS, ...customMacros].find((m) => m.id === id);
+          if (found) runMacro(found);
+        });
+      });
+
+      macrosGrid.querySelectorAll<HTMLButtonElement>('.del-macro-btn').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const id = btn.dataset.delMacroId;
+          customMacros = customMacros.filter((m) => m.id !== id);
+          saveCustomMacros(customMacros);
+          renderMacros();
+        });
+      });
+    };
+
+    macroKindSelect.addEventListener('change', () => {
+      const isText = macroKindSelect.value === 'text';
+      macroEnterWrap.hidden = !isText;
+      macroValueInput.placeholder = isText ? 'e.g. git pull or ipconfig' : 'e.g. ctrl+shift+esc or win+r';
+    });
+
+    root.querySelector('#toggle-add-macro-btn')?.addEventListener('click', () => {
+      addMacroForm.hidden = !addMacroForm.hidden;
+      if (!addMacroForm.hidden) macroLabelInput.focus();
+    });
+    root.querySelector('#cancel-macro-btn')?.addEventListener('click', () => {
+      addMacroForm.hidden = true;
+    });
+
+    addMacroForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const label = macroLabelInput.value.trim();
+      const value = macroValueInput.value.trim();
+      if (!label || !value) return;
+      const kind = macroKindSelect.value === 'text' ? 'text' : 'combo';
+      customMacros.push({
+        id: `custom-${Date.now()}`,
+        label,
+        kind,
+        value,
+        appendEnter: kind === 'text' ? macroEnterChk.checked : undefined,
+      });
+      saveCustomMacros(customMacros);
+      macroLabelInput.value = '';
+      macroValueInput.value = '';
+      addMacroForm.hidden = true;
+      renderMacros();
+    });
+
+    renderMacros();
   }
 
   // Wire all keycaps (both portrait and landscape)
@@ -476,9 +645,39 @@ export function mountKeyboardScreen(
     });
   };
 
+  const WIN_LONG_PRESS_MS = 350;
+  const activeHoldStoppers = new Set<() => void>();
+
+  const stopAllHolds = () => {
+    activeHoldStoppers.forEach((fn) => fn());
+  };
+
+  window.addEventListener('blur', stopAllHolds);
+  const onVisibilityChange = () => {
+    if (document.hidden) stopAllHolds();
+  };
+  document.addEventListener('visibilitychange', onVisibilityChange);
+
   root.querySelectorAll<HTMLButtonElement>('.keycap').forEach((btn) => {
+    const rawKey = btn.dataset.key;
+    if (!rawKey) return;
+
+    const isModifier = MODIFIER_KEYS.has(rawKey);
+    const isWinKey = rawKey === 'WIN';
+    const isRepeatable = !isModifier && !isWinKey && rawKey !== 'CAPS' && !rawKey.includes('+');
+
     let releaseTimer: number | null = null;
+    let holdDelayTimer: number | null = null;
+    let holdRepeatTimer: number | null = null;
+    let winLongPressTimer: number | null = null;
+    let activePointerId: number | null = null;
+    let startX = 0;
+    let startY = 0;
     let downAt = 0;
+    let didRepeat = false;
+    let didWinLatch = false;
+    let cancelledByMove = false;
+    let modsUsedDuringHold = false;
 
     const showPressed = () => {
       if (releaseTimer !== null) {
@@ -503,19 +702,37 @@ export function mountKeyboardScreen(
       }
     };
 
-    btn.addEventListener('pointerdown', showPressed);
-    btn.addEventListener('pointerup', clearPressed);
-    btn.addEventListener('pointercancel', clearPressed);
-    btn.addEventListener('pointerleave', clearPressed);
+    const clearHoldTimers = () => {
+      if (holdDelayTimer !== null) {
+        window.clearTimeout(holdDelayTimer);
+        holdDelayTimer = null;
+      }
+      if (holdRepeatTimer !== null) {
+        window.clearInterval(holdRepeatTimer);
+        holdRepeatTimer = null;
+      }
+      if (winLongPressTimer !== null) {
+        window.clearTimeout(winLongPressTimer);
+        winLongPressTimer = null;
+      }
+    };
 
-    btn.addEventListener('click', () => {
-      const rawKey = btn.dataset.key;
-      if (!rawKey) return;
+    const unlatchAllMods = () => {
+      Object.keys(latched).forEach((k) => (latched[k] = false));
+      refreshModifierVisuals();
+    };
 
-      if (MODIFIER_KEYS.has(rawKey)) {
+    const fireKey = (keepModsLatched: boolean): boolean => {
+      if (isModifier) {
         latched[rawKey] = !latched[rawKey];
         refreshModifierVisuals();
-        return;
+        return true;
+      }
+
+      if (isWinKey && latched.WIN) {
+        latched.WIN = false;
+        refreshModifierVisuals();
+        return true;
       }
 
       if (rawKey === 'CAPS' && capsLed) {
@@ -526,8 +743,7 @@ export function mountKeyboardScreen(
 
       if (rawKey.includes('+')) {
         const combo = rawKey.split('+').map(mapDataKeyToProtocol);
-        connectionManager.sendEvent({ type: 'key_combo', keys: combo });
-        return;
+        return connectionManager.sendEvent({ type: 'key_combo', keys: combo });
       }
 
       const activeMods = Object.entries(latched)
@@ -536,16 +752,121 @@ export function mountKeyboardScreen(
 
       const protoKey = mapDataKeyToProtocol(rawKey);
       if (activeMods.length > 0) {
-        connectionManager.sendEvent({ type: 'key_combo', keys: [...activeMods, protoKey] });
-        Object.keys(latched).forEach((k) => (latched[k] = false));
-        refreshModifierVisuals();
-      } else {
-        connectionManager.sendEvent({ type: 'key_press', key: protoKey });
+        const ok = connectionManager.sendEvent({
+          type: 'key_combo',
+          keys: [...activeMods, protoKey],
+        });
+        if (keepModsLatched) {
+          modsUsedDuringHold = true;
+        } else {
+          unlatchAllMods();
+        }
+        return ok;
       }
+      return connectionManager.sendEvent({ type: 'key_press', key: protoKey });
+    };
+
+    const cancelHold = () => {
+      clearHoldTimers();
+      btn.classList.remove('key-pressed');
+      if (modsUsedDuringHold) {
+        modsUsedDuringHold = false;
+        unlatchAllMods();
+      }
+      activePointerId = null;
+      didRepeat = false;
+      didWinLatch = false;
+      cancelledByMove = true;
+    };
+    activeHoldStoppers.add(cancelHold);
+
+    btn.addEventListener('pointerdown', (e) => {
+      if (activePointerId !== null) return;
+      activePointerId = e.pointerId;
+      startX = e.clientX;
+      startY = e.clientY;
+      didRepeat = false;
+      didWinLatch = false;
+      cancelledByMove = false;
+      modsUsedDuringHold = false;
+      showPressed();
+      try {
+        btn.setPointerCapture(e.pointerId);
+      } catch {}
+
+      if (isWinKey) {
+        // Short tap sends normal Win key (Start Menu); long press latches Win for combinations
+        if (!latched.WIN) {
+          winLongPressTimer = window.setTimeout(() => {
+            winLongPressTimer = null;
+            if (cancelledByMove || activePointerId === null) return;
+            didWinLatch = true;
+            latched.WIN = true;
+            refreshModifierVisuals();
+            const settings = getAppSettings();
+            if (settings.hapticsEnabled) {
+              triggerHaptic(Math.min(60, settings.hapticMs + 14));
+            }
+          }, WIN_LONG_PRESS_MS);
+        }
+      } else if (isRepeatable) {
+        const settings = getAppSettings();
+        holdDelayTimer = window.setTimeout(() => {
+          holdDelayTimer = null;
+          if (cancelledByMove || activePointerId === null) return;
+          didRepeat = true;
+          if (!fireKey(true)) {
+            cancelHold();
+            return;
+          }
+          holdRepeatTimer = window.setInterval(() => {
+            if (cancelledByMove || activePointerId === null) {
+              clearHoldTimers();
+              return;
+            }
+            if (!fireKey(true)) {
+              cancelHold();
+            }
+          }, settings.holdRepeatMs);
+        }, settings.holdDelayMs);
+      }
+    });
+
+    btn.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== activePointerId) return;
+      if (Math.hypot(e.clientX - startX, e.clientY - startY) > 20) {
+        cancelHold();
+      }
+    });
+
+    btn.addEventListener('pointerup', (e) => {
+      if (e.pointerId !== activePointerId) return;
+      clearHoldTimers();
+      clearPressed();
+      const shouldSendSingle = !cancelledByMove && !didRepeat && !didWinLatch;
+      const shouldUnlatch = modsUsedDuringHold;
+      activePointerId = null;
+      didRepeat = false;
+      didWinLatch = false;
+      modsUsedDuringHold = false;
+
+      if (shouldUnlatch) {
+        unlatchAllMods();
+      } else if (shouldSendSingle) {
+        fireKey(false);
+      }
+    });
+
+    btn.addEventListener('pointercancel', (e) => {
+      if (e.pointerId !== activePointerId) return;
+      cancelHold();
     });
   });
 
   return () => {
+    stopAllHolds();
+    window.removeEventListener('blur', stopAllHolds);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
     const r = root as HTMLElement & { __kbSwipeCleanup?: () => void };
     r.__kbSwipeCleanup?.();
     delete r.__kbSwipeCleanup;

@@ -4,9 +4,11 @@ import {
   ensureNativeCameraPermission,
   isNativeCapacitor,
   scanNativeQr,
+  triggerHaptic,
 } from '../transport/capacitorBt';
 import { connectionManager } from '../transport/connectionManager';
 import { ConnectionStatus, ScreenRoute, TransportMode } from '../types/protocol';
+import { getAppSettings, resetAppSettings, saveAppSettings } from '../utils/settings';
 import { bindBottomNav, renderBottomNav } from './nav';
 
 export function mountConnectScreen(
@@ -16,6 +18,8 @@ export function mountConnectScreen(
   const scanner = new QrCameraScanner();
   let scanning = false;
   let jsonExpanded = false;
+  let settingsExpanded = false;
+  const initSettings = getAppSettings();
 
   root.innerHTML = `
     <div class="min-h-screen w-full md:max-w-[430px] md:mx-auto flex flex-col justify-between bg-ground">
@@ -138,6 +142,52 @@ export function mountConnectScreen(
             <textarea id="qr-json-input" rows="3" placeholder="Paste QR JSON payload..." class="w-full bg-ground text-on-ground border border-outline-strong rounded-sm p-gutter-md font-mono text-mono-sm placeholder:text-on-surface-muted focus:border-primary focus:ring-0"></textarea>
             <button type="button" id="connect-json-btn" class="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-md bg-surface-raised text-on-surface-raised border border-outline-strong rounded-sm font-label text-label-lg transition-colors duration-key-press hover:bg-surface-muted active:scale-95">
               <span>Connect with JSON</span>
+            </button>
+          </div>
+        </article>
+
+        <!-- Haptics & Key Repeat Settings -->
+        <article class="w-full bg-surface text-on-surface border border-outline rounded-sm p-gutter-lg flex flex-col gap-gutter-md">
+          <header class="flex items-center justify-between gap-gutter-sm">
+            <h3 class="font-title text-title-sm text-on-surface">Keyboard &amp; Haptics</h3>
+            <button type="button" id="toggle-settings-btn" aria-expanded="false" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs bg-surface-raised text-on-surface-raised border border-outline-strong rounded-xs font-mono text-mono-sm uppercase">
+              <span id="toggle-settings-label">Expand</span>
+              <span id="toggle-settings-icon" class="material-symbols-outlined text-label-sm" aria-hidden="true">expand_more</span>
+            </button>
+          </header>
+
+          <div id="settings-body" hidden class="flex flex-col gap-gutter-md">
+            <label class="flex items-center justify-between gap-gutter-sm cursor-pointer">
+              <span class="font-label text-label-sm text-on-surface">Button Vibration</span>
+              <input id="setting-haptics-on" type="checkbox" ${initSettings.hapticsEnabled ? 'checked' : ''} class="rounded-xs bg-ground border-outline-strong text-primary focus:ring-0" />
+            </label>
+
+            <div class="flex flex-col gap-gutter-xs">
+              <div class="flex items-center justify-between">
+                <label for="setting-haptic-ms" class="font-mono text-mono-sm text-on-surface-muted uppercase">Vibration Strength</label>
+                <span id="val-haptic-ms" class="font-mono text-mono-sm text-on-surface tabular-nums">${initSettings.hapticMs} ms</span>
+              </div>
+              <input id="setting-haptic-ms" type="range" min="5" max="50" step="1" value="${initSettings.hapticMs}" class="w-full accent-primary" />
+            </div>
+
+            <div class="flex flex-col gap-gutter-xs">
+              <div class="flex items-center justify-between">
+                <label for="setting-hold-delay" class="font-mono text-mono-sm text-on-surface-muted uppercase">Hold Delay</label>
+                <span id="val-hold-delay" class="font-mono text-mono-sm text-on-surface tabular-nums">${initSettings.holdDelayMs} ms</span>
+              </div>
+              <input id="setting-hold-delay" type="range" min="180" max="800" step="20" value="${initSettings.holdDelayMs}" class="w-full accent-primary" />
+            </div>
+
+            <div class="flex flex-col gap-gutter-xs">
+              <div class="flex items-center justify-between">
+                <label for="setting-hold-repeat" class="font-mono text-mono-sm text-on-surface-muted uppercase">Repeat Interval</label>
+                <span id="val-hold-repeat" class="font-mono text-mono-sm text-on-surface tabular-nums">${initSettings.holdRepeatMs} ms</span>
+              </div>
+              <input id="setting-hold-repeat" type="range" min="25" max="150" step="5" value="${initSettings.holdRepeatMs}" class="w-full accent-primary" />
+            </div>
+
+            <button type="button" id="reset-settings-btn" class="w-full py-gutter-sm bg-surface-raised text-on-surface-muted hover:text-on-surface border border-outline-strong rounded-sm font-label text-label-sm">
+              Reset Defaults
             </button>
           </div>
         </article>
@@ -266,6 +316,63 @@ export function mountConnectScreen(
   const disconnectBtn = root.querySelector<HTMLButtonElement>('#disconnect-btn')!;
   disconnectBtn.addEventListener('click', () => {
     connectionManager.disconnect().catch(() => {});
+  });
+
+  // Keyboard & Haptics settings controls
+  const toggleSettingsBtn = root.querySelector<HTMLButtonElement>('#toggle-settings-btn')!;
+  const toggleSettingsLabel = root.querySelector<HTMLSpanElement>('#toggle-settings-label')!;
+  const toggleSettingsIcon = root.querySelector<HTMLSpanElement>('#toggle-settings-icon')!;
+  const settingsBody = root.querySelector<HTMLDivElement>('#settings-body')!;
+  const hapticsOnEl = root.querySelector<HTMLInputElement>('#setting-haptics-on')!;
+  const hapticMsEl = root.querySelector<HTMLInputElement>('#setting-haptic-ms')!;
+  const holdDelayEl = root.querySelector<HTMLInputElement>('#setting-hold-delay')!;
+  const holdRepeatEl = root.querySelector<HTMLInputElement>('#setting-hold-repeat')!;
+  const valHapticMs = root.querySelector<HTMLSpanElement>('#val-haptic-ms')!;
+  const valHoldDelay = root.querySelector<HTMLSpanElement>('#val-hold-delay')!;
+  const valHoldRepeat = root.querySelector<HTMLSpanElement>('#val-hold-repeat')!;
+
+  const syncSettingsUi = (s = getAppSettings()) => {
+    hapticsOnEl.checked = s.hapticsEnabled;
+    hapticMsEl.value = String(s.hapticMs);
+    holdDelayEl.value = String(s.holdDelayMs);
+    holdRepeatEl.value = String(s.holdRepeatMs);
+    valHapticMs.textContent = `${s.hapticMs} ms`;
+    valHoldDelay.textContent = `${s.holdDelayMs} ms`;
+    valHoldRepeat.textContent = `${s.holdRepeatMs} ms`;
+  };
+
+  toggleSettingsBtn.addEventListener('click', () => {
+    settingsExpanded = !settingsExpanded;
+    toggleSettingsBtn.setAttribute('aria-expanded', String(settingsExpanded));
+    settingsBody.hidden = !settingsExpanded;
+    toggleSettingsLabel.textContent = settingsExpanded ? 'Hide' : 'Expand';
+    toggleSettingsIcon.textContent = settingsExpanded ? 'expand_less' : 'expand_more';
+  });
+
+  hapticsOnEl.addEventListener('change', () => {
+    saveAppSettings({ hapticsEnabled: hapticsOnEl.checked });
+  });
+  hapticMsEl.addEventListener('input', () => {
+    const ms = Number(hapticMsEl.value);
+    saveAppSettings({ hapticMs: ms });
+    valHapticMs.textContent = `${ms} ms`;
+  });
+  hapticMsEl.addEventListener('change', () => {
+    const s = getAppSettings();
+    if (s.hapticsEnabled) triggerHaptic(s.hapticMs);
+  });
+  holdDelayEl.addEventListener('input', () => {
+    const ms = Number(holdDelayEl.value);
+    saveAppSettings({ holdDelayMs: ms });
+    valHoldDelay.textContent = `${ms} ms`;
+  });
+  holdRepeatEl.addEventListener('input', () => {
+    const ms = Number(holdRepeatEl.value);
+    saveAppSettings({ holdRepeatMs: ms });
+    valHoldRepeat.textContent = `${ms} ms`;
+  });
+  root.querySelector('#reset-settings-btn')?.addEventListener('click', () => {
+    syncSettingsUi(resetAppSettings());
   });
 
   // Live telemetry updates

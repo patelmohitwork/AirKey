@@ -8,6 +8,7 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.PluginHandle;
 
 public class MainActivity extends BridgeActivity {
 
@@ -29,6 +30,13 @@ public class MainActivity extends BridgeActivity {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
             applyFullscreenAndCutout();
+            if (getBridge() != null) {
+                PluginHandle handle = getBridge().getPlugin("BluetoothRfcomm");
+                if (handle != null && handle.getInstance() instanceof BluetoothRfcommPlugin) {
+                    BluetoothRfcommPlugin plugin = (BluetoothRfcommPlugin) handle.getInstance();
+                    getWindow().getDecorView().postDelayed(plugin::checkClipboardAndNotify, 180);
+                }
+            }
         }
     }
 

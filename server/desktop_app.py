@@ -26,6 +26,7 @@ from server.bt_server import SPP_UUID, BluetoothInputServer, detect_bluetooth_ma
 from server.crypto_utils import EncryptedChannel, SessionCredentials
 from server.input_controller import InputDispatcher
 from server.lan_server import LanInputServer
+from server.win_clipboard import ClipboardWatcher
 from server.qr_generator import (
     build_pairing_payload,
     get_local_lan_ip,
@@ -86,6 +87,66 @@ def relaunch_as_admin(extra_args: list[str] | None = None) -> bool:
     except Exception:
         logger.warning("Failed to request Administrator elevation", exc_info=True)
         return False
+
+
+AUTOSTART_TASK_NAME = "Air Key"
+
+
+def _subprocess_no_window_kwargs() -> dict[str, Any]:
+    kwargs: dict[str, Any] = {"text": True, "capture_output": True, "timeout": 5}
+    if hasattr(subprocess, "CREATE_NO_WINDOW"):
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+    return kwargs
+
+
+def is_autostart_enabled() -> bool:
+    """Return True if the elevated Windows logon scheduled task exists."""
+    if sys.platform != "win32":
+        return False
+    try:
+        res = subprocess.run(
+            ["schtasks", "/Query", "/TN", AUTOSTART_TASK_NAME],
+            **_subprocess_no_window_kwargs(),
+        )
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def set_autostart_enabled(enabled: bool) -> tuple[bool, str]:
+    """Create or remove an elevated Task Scheduler logon entry for AirKey.exe."""
+    if sys.platform != "win32":
+        return False, "Auto-start is only supported on Windows."
+    try:
+        if enabled:
+            if not getattr(sys, "frozen", False):
+                return False, "Auto-start toggle is configured for the packaged AirKey.exe."
+            cmd = [
+                "schtasks",
+                "/Create",
+                "/TN",
+                AUTOSTART_TASK_NAME,
+                "/TR",
+                f'"{sys.executable}"',
+                "/SC",
+                "ONLOGON",
+                "/RL",
+                "HIGHEST",
+                "/F",
+            ]
+        else:
+            cmd = ["schtasks", "/Delete", "/TN", AUTOSTART_TASK_NAME, "/F"]
+        res = subprocess.run(cmd, **_subprocess_no_window_kwargs())
+        if res.returncode == 0:
+            return True, (
+                "Auto-start enabled (launches as Admin on Windows sign-in)."
+                if enabled
+                else "Auto-start disabled."
+            )
+        detail = (res.stderr or res.stdout or "").strip() or f"Exit code {res.returncode}"
+        return False, f"Could not update auto-start task: {detail}"
+    except Exception as exc:
+        return False, f"Auto-start error: {exc}"
 
 
 def resource_path(relative: str) -> Path:
@@ -181,7 +242,24 @@ class ServerController:
 
         credentials = SessionCredentials.generate()
         channel = EncryptedChannel(credentials)
-        dispatcher = InputDispatcher()
+        loop = self._loop
+
+        def on_local_clipboard_change(text: str) -> None:
+            packet = {"type": "clipboard_data", "text": text, "auto": True}
+            if self._bt_server is not None:
+                self._bt_server.broadcast_event(packet)
+            if self._lan_server is not None and self._lan_server.has_clients():
+                asyncio.run_coroutine_threadsafe(self._lan_server.broadcast_event(packet), loop)
+            self.on_status(f"Clipboard synced to phone ({len(text)} chars)")
+
+        clipboard_watcher = ClipboardWatcher(
+            has_clients=lambda: (
+                (self._lan_server is not None and self._lan_server.has_clients())
+                or (self._bt_server is not None and self._bt_server.has_clients())
+            ),
+            on_change=on_local_clipboard_change,
+        )
+        dispatcher = InputDispatcher(on_clipboard_written=clipboard_watcher.mark_remote_text)
         self._dispatcher = dispatcher
 
         def status_cb(msg: str) -> None:
@@ -218,9 +296,11 @@ class ServerController:
         )
         bt_ok = bt_server.start()
         self._bt_server = bt_server
+        clipboard_watcher.start()
         bt_mac = detect_bluetooth_mac() if bt_ok and not self._stop_flag.is_set() else None
 
         if self._stop_flag.is_set():
+            clipboard_watcher.stop()
             dispatcher.release_all()
             bt_server.stop()
             await lan_server.stop()
@@ -260,6 +340,7 @@ class ServerController:
         try:
             await self._stop_event.wait()
         finally:
+            clipboard_watcher.stop()
             dispatcher.release_all()
             bt_server.stop()
             await lan_server.stop()
@@ -582,6 +663,26 @@ class AirKeyDesktopApp:
         )
         self.toggle_btn.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(4, 0))
 
+        self.autostart_var = tk.BooleanVar(value=is_autostart_enabled())
+        autostart_row = tk.Frame(outer, bg=GROUND)
+        autostart_row.pack(fill=tk.X, pady=(8, 0))
+        self.autostart_chk = tk.Checkbutton(
+            autostart_row,
+            text="Start automatically with Windows (Admin)",
+            variable=self.autostart_var,
+            command=self._toggle_autostart,
+            bg=GROUND,
+            fg=MUTED,
+            selectcolor=RAISED,
+            activebackground=GROUND,
+            activeforeground=TEXT,
+            highlightthickness=0,
+            bd=0,
+            font=("Segoe UI", 9),
+            cursor="hand2",
+        )
+        self.autostart_chk.pack(anchor="center")
+
         self.open_html_btn = tk.Button(
             outer,
             text="Open Browser QR Page",
@@ -595,7 +696,7 @@ class AirKeyDesktopApp:
             pady=6,
             cursor="hand2",
         )
-        self.open_html_btn.pack(fill=tk.X, pady=(6, 0))
+        self.open_html_btn.pack(fill=tk.X, pady=(4, 0))
 
     def _add_info_row(self, parent: tk.Frame, label: str, initial: str) -> tk.Label:
         row = tk.Frame(parent, bg=SURFACE)
@@ -695,6 +796,16 @@ class AirKeyDesktopApp:
         self.root.update()
         self.copy_btn.config(text="Copied Pairing JSON!")
         self.root.after(1600, lambda: self.copy_btn.config(text="Copy Pairing JSON"))
+
+    def _toggle_autostart(self) -> None:
+        desired = bool(self.autostart_var.get())
+        ok, msg = set_autostart_enabled(desired)
+        if not ok:
+            self.autostart_var.set(not desired)
+            self.event_label.config(text=msg, fg=ERROR_FG)
+        else:
+            self.event_label.config(text=msg, fg=SUCCESS_FG)
+        self._fit_window()
 
     def _open_html(self) -> None:
         if self._html_path and self._html_path.exists():

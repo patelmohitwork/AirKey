@@ -7,9 +7,13 @@ import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothSocket;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
@@ -58,6 +62,85 @@ public class BluetoothRfcommPlugin extends Plugin {
     private BluetoothSocket socket;
     private OutputStreamWriter writer;
     private volatile boolean reading = false;
+    private ClipboardManager clipboardManager;
+    private String lastClipboardText = "";
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final ClipboardManager.OnPrimaryClipChangedListener clipListener =
+        this::checkClipboardAndNotify;
+
+    @Override
+    public void load() {
+        super.load();
+        mainHandler.post(() -> {
+            clipboardManager = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
+            if (clipboardManager != null) {
+                clipboardManager.addPrimaryClipChangedListener(clipListener);
+            }
+        });
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        if (clipboardManager != null) {
+            try {
+                clipboardManager.removePrimaryClipChangedListener(clipListener);
+            } catch (Exception ignored) {}
+        }
+        super.handleOnDestroy();
+    }
+
+    public void checkClipboardAndNotify() {
+        mainHandler.post(() -> {
+            try {
+                if (clipboardManager == null) {
+                    clipboardManager = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
+                }
+                if (clipboardManager == null || !clipboardManager.hasPrimaryClip()) return;
+                ClipData clip = clipboardManager.getPrimaryClip();
+                if (clip == null || clip.getItemCount() == 0) return;
+                CharSequence cs = clip.getItemAt(0).coerceToText(getContext());
+                if (cs == null) return;
+                String text = cs.toString();
+                if (text.isEmpty() || text.length() > 100_000) return;
+                if (text.equals(lastClipboardText)) return;
+                lastClipboardText = text;
+                JSObject evt = new JSObject();
+                evt.put("text", text);
+                notifyListeners("clipboardChanged", evt);
+            } catch (Exception e) {
+                Log.d(TAG, "Clipboard read skipped", e);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void setClipboard(PluginCall call) {
+        String text = call.getString("text");
+        if (text == null) {
+            call.resolve();
+            return;
+        }
+        mainHandler.post(() -> {
+            try {
+                if (clipboardManager == null) {
+                    clipboardManager = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
+                }
+                if (clipboardManager != null) {
+                    lastClipboardText = text;
+                    clipboardManager.setPrimaryClip(ClipData.newPlainText("AirKey", text));
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "Clipboard write failed", e);
+            }
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void checkClipboard(PluginCall call) {
+        checkClipboardAndNotify();
+        call.resolve();
+    }
 
     @PluginMethod
     public void ensureCameraPermission(PluginCall call) {

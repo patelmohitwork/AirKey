@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import logging
 import threading
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 
 from pynput.keyboard import Controller as KeyboardController, Key
 from pynput.mouse import Button, Controller as MouseController
+
+from server.win_clipboard import get_clipboard_text, set_clipboard_text
 
 logger = logging.getLogger(__name__)
 
@@ -161,8 +163,17 @@ class PynputInputBackend:
 class InputDispatcher:
     """Thread-safe validator/dispatcher with sub-pixel accumulation and stuck-input release."""
 
-    def __init__(self, backend: InputBackend | None = None) -> None:
+    def __init__(
+        self,
+        backend: InputBackend | None = None,
+        clipboard_getter: Callable[[], str] | None = None,
+        clipboard_setter: Callable[[str], bool] | None = None,
+        on_clipboard_written: Callable[[str], None] | None = None,
+    ) -> None:
         self.backend: InputBackend = backend or PynputInputBackend()
+        self._clipboard_getter = clipboard_getter or get_clipboard_text
+        self._clipboard_setter = clipboard_setter or set_clipboard_text
+        self._on_clipboard_written = on_clipboard_written
         self._lock = threading.Lock()
         self._move_rem_x = 0.0
         self._move_rem_y = 0.0
@@ -201,6 +212,16 @@ class InputDispatcher:
 
         if event_type == "ping":
             return {"type": "pong", "ts": event.get("ts"), "transport": transport}
+
+        if event_type == "clipboard_get":
+            return {"type": "clipboard_data", "text": self._clipboard_getter()}
+
+        if event_type == "clipboard_set":
+            text = str(event.get("text", ""))
+            ok = bool(self._clipboard_setter(text))
+            if ok and self._on_clipboard_written is not None:
+                self._on_clipboard_written(text)
+            return {"type": "clipboard_ack", "ok": ok}
 
         with self._lock:
             if event_type == "key_down":

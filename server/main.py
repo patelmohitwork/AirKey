@@ -13,6 +13,7 @@ from server.bt_server import SPP_UUID, BluetoothInputServer, detect_bluetooth_ma
 from server.crypto_utils import EncryptedChannel, SessionCredentials
 from server.input_controller import InputDispatcher
 from server.lan_server import LanInputServer
+from server.win_clipboard import ClipboardWatcher
 from server.qr_generator import (
     build_pairing_payload,
     get_local_lan_ip,
@@ -38,12 +39,37 @@ async def run_server(
 ) -> None:
     credentials = SessionCredentials.generate()
     channel = EncryptedChannel(credentials)
-    dispatcher = InputDispatcher()
+    loop = asyncio.get_running_loop()
+
+    watcher_holder: dict[str, ClipboardWatcher] = {}
+    lan_holder: dict[str, LanInputServer] = {}
+    bt_holder: dict[str, BluetoothInputServer] = {}
+
+    def on_local_clipboard_change(text: str) -> None:
+        packet = {"type": "clipboard_data", "text": text, "auto": True}
+        bt_srv = bt_holder.get("srv")
+        if bt_srv is not None:
+            bt_srv.broadcast_event(packet)
+        lan_srv = lan_holder.get("srv")
+        if lan_srv is not None and lan_srv.has_clients():
+            asyncio.run_coroutine_threadsafe(lan_srv.broadcast_event(packet), loop)
+        print(f"\n[CLIPBOARD] Synced {len(text)} chars to phone", flush=True)
+
+    clipboard_watcher = ClipboardWatcher(
+        has_clients=lambda: (
+            (lan_holder.get("srv") is not None and lan_holder["srv"].has_clients())
+            or (bt_holder.get("srv") is not None and bt_holder["srv"].has_clients())
+        ),
+        on_change=on_local_clipboard_change,
+    )
+    watcher_holder["w"] = clipboard_watcher
+    dispatcher = InputDispatcher(on_clipboard_written=clipboard_watcher.mark_remote_text)
 
     def on_status(msg: str) -> None:
         print(f"\n[STATUS] {msg}", flush=True)
 
     lan_server = LanInputServer(channel, dispatcher, port=lan_port, on_status=on_status)
+    lan_holder["srv"] = lan_server
     try:
         bound_lan_port = await lan_server.start()
     except OSError as exc:
@@ -52,8 +78,10 @@ async def run_server(
         return
 
     bt_server = BluetoothInputServer(channel, dispatcher, port=bt_channel, on_status=on_status)
+    bt_holder["srv"] = bt_server
     bt_ok = bt_server.start()
     bt_mac = detect_bluetooth_mac() if bt_ok else None
+    clipboard_watcher.start()
 
     lan_ip = get_local_lan_ip()
     payload = build_pairing_payload(
@@ -107,6 +135,7 @@ async def run_server(
     except (KeyboardInterrupt, asyncio.CancelledError):
         pass
     finally:
+        clipboard_watcher.stop()
         dispatcher.release_all()
         bt_server.stop()
         await lan_server.stop()

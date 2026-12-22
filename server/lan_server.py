@@ -37,8 +37,23 @@ class LanInputServer:
         self.heartbeat_timeout = heartbeat_timeout
         self._server: Server | None = None
         self.active_clients: set[str] = set()
+        self._client_sockets: dict[str, ServerConnection] = {}
         self._active_tokens: dict[str, int] = {}
         self._next_token = 0
+
+    def has_clients(self) -> bool:
+        return bool(self._client_sockets)
+
+    async def broadcast_event(self, payload: dict) -> None:
+        """Encrypt and send a server-initiated event (e.g. auto clipboard sync) to all LAN clients."""
+        sockets = list(self._client_sockets.values())
+        if not sockets:
+            return
+        for ws in sockets:
+            try:
+                await ws.send(self.channel.encrypt_event(payload))
+            except Exception:
+                pass
 
     async def start(self) -> int:
         """Start listening for WebSocket connections and return the bound port."""
@@ -64,6 +79,7 @@ class LanInputServer:
         self._active_tokens[peer_id] = token
         self.channel.reset_peer(peer_id)
         self.active_clients.add(peer_id)
+        self._client_sockets[peer_id] = websocket
         logger.info("LAN client connected: %s", peer_id)
         if self.on_status:
             self.on_status(f"LAN connected ({peer_id})")
@@ -104,6 +120,7 @@ class LanInputServer:
         finally:
             if self._active_tokens.get(peer_id) == token:
                 self._active_tokens.pop(peer_id, None)
+                self._client_sockets.pop(peer_id, None)
                 self.active_clients.discard(peer_id)
                 self.channel.reset_peer(peer_id)
                 self.dispatcher.release_all()

@@ -1,4 +1,5 @@
 import { initCapacitorBridge, triggerHaptic } from './transport/capacitorBt';
+import { getAppSettings } from './utils/settings';
 import { mountConnectScreen } from './screens/connectScreen';
 import { mountKeyboardScreen } from './screens/keyboardScreen';
 import { mountMouseScreen } from './screens/mouseScreen';
@@ -14,7 +15,9 @@ document.addEventListener(
     const target = e.target as HTMLElement | null;
     const btn = target?.closest<HTMLButtonElement>('button, [role="tab"]');
     if (!btn || btn.disabled) return;
-    triggerHaptic(btn.classList.contains('keycap') ? 16 : 22);
+    const settings = getAppSettings();
+    if (!settings.hapticsEnabled) return;
+    triggerHaptic(btn.classList.contains('keycap') ? settings.hapticMs : Math.min(60, settings.hapticMs + 6));
   },
   { capture: true, passive: true }
 );

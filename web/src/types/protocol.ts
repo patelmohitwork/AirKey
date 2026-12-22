@@ -37,6 +37,8 @@ export type InputEvent =
   | { type: 'mouse_up'; button: MouseButton }
   | { type: 'mouse_click'; button: MouseButton; count?: number }
   | { type: 'mouse_scroll'; dx: number; dy: number }
+  | { type: 'clipboard_get' }
+  | { type: 'clipboard_set'; text: string }
   | { type: 'ping'; ts: number };
 
 export type TransportMode = 'auto' | 'lan' | 'bt';

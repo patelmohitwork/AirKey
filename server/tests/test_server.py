@@ -210,3 +210,75 @@ async def test_lan_server_heartbeat_timeout_releases_input() -> None:
     assert len(heartbeats) >= 1
     assert any("heartbeat timeout" in s.lower() for s in statuses)
     assert ("key_up", "shift") in backend.events
+
+
+def test_clipboard_sync_dispatch() -> None:
+    store = {"text": "from-laptop"}
+    backend = MockInputBackend()
+    dispatcher = InputDispatcher(
+        backend=backend,
+        clipboard_getter=lambda: store["text"],
+        clipboard_setter=lambda value: (store.__setitem__("text", value) is None),
+    )
+
+    got = dispatcher.dispatch({"type": "clipboard_get"}, transport="lan")
+    assert got == {"type": "clipboard_data", "text": "from-laptop"}
+
+    ack = dispatcher.dispatch({"type": "clipboard_set", "text": "from-phone"}, transport="lan")
+    assert ack == {"type": "clipboard_ack", "ok": True}
+    assert store["text"] == "from-phone"
+
+
+def test_clipboard_watcher_echo_suppression() -> None:
+    from server.win_clipboard import ClipboardWatcher
+
+    state = {"seq": 1, "text": "initial"}
+    emitted: list[str] = []
+    watcher = ClipboardWatcher(
+        has_clients=lambda: True,
+        on_change=emitted.append,
+        seq_fn=lambda: state["seq"],
+        read_fn=lambda: state["text"],
+    )
+    watcher.start()
+    watcher.stop()  # drive deterministically via poll_once
+
+    # No change yet
+    assert watcher.poll_once() is None
+
+    # Local copy on laptop triggers push once
+    state["seq"] = 2
+    state["text"] = "hello pc"
+    assert watcher.poll_once() == "hello pc"
+    assert watcher.poll_once() is None
+
+    # Remote write from phone must NOT echo back to phone
+    state["seq"] = 3
+    state["text"] = "hello phone"
+    watcher.mark_remote_text("hello phone")
+    assert watcher.poll_once() is None
+
+    assert emitted == ["hello pc"]
+
+
+@pytest.mark.asyncio
+async def test_lan_server_broadcast_clipboard() -> None:
+    import asyncio
+
+    creds = SessionCredentials.generate()
+    server_ch = EncryptedChannel(creds)
+    client_ch = EncryptedChannel(creds)
+    backend = MockInputBackend()
+    dispatcher = InputDispatcher(backend=backend)
+
+    server = LanInputServer(server_ch, dispatcher, host="127.0.0.1", port=0)
+    port = await server.start()
+    try:
+        async with websockets.connect(f"ws://127.0.0.1:{port}") as ws:
+            await asyncio.sleep(0.05)
+            await server.broadcast_event({"type": "clipboard_data", "text": "auto-copy", "auto": True})
+            raw = await asyncio.wait_for(ws.recv(), timeout=2.0)
+            msg = client_ch.decrypt_packet(raw, peer_id="srv")
+            assert msg == {"type": "clipboard_data", "text": "auto-copy", "auto": True}
+    finally:
+        await server.stop()
